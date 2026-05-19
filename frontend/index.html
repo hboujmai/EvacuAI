@@ -225,19 +225,29 @@ var lastStatus = '', demoInterval = null, audioCtx = null;
 function playAlarm() {
     if (!soundOn || !audioCtx) return;
     audioCtx.resume().then(function() {
-        for (var i = 0; i < 3; i++) {
-            (function(delay) {
-                setTimeout(function() {
-                    var osc = audioCtx.createOscillator();
-                    var gain = audioCtx.createGain();
-                    osc.connect(gain); gain.connect(audioCtx.destination);
-                    osc.frequency.setValueAtTime(880, audioCtx.currentTime);
-                    osc.frequency.linearRampToValueAtTime(440, audioCtx.currentTime + 0.4);
-                    gain.gain.setValueAtTime(0.25, audioCtx.currentTime);
-                    gain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.4);
-                    osc.start(); osc.stop(audioCtx.currentTime + 0.4);
-                }, delay);
-            })(i * 500);
+        var duration = 6; // seconds to keep sounding
+        var startTime = audioCtx.currentTime;
+        
+        for (var i = 0; i < 6; i++) {
+            (function(i) {
+                var osc = audioCtx.createOscillator();
+                var gain = audioCtx.createGain();
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                
+                // alternating high/low like a real siren
+                osc.frequency.setValueAtTime(960, startTime + i);
+                osc.frequency.linearRampToValueAtTime(480, startTime + i + 0.5);
+                osc.frequency.linearRampToValueAtTime(960, startTime + i + 1.0);
+                
+                gain.gain.setValueAtTime(0, startTime + i);
+                gain.gain.linearRampToValueAtTime(0.4, startTime + i + 0.1);
+                gain.gain.linearRampToValueAtTime(0.4, startTime + i + 0.9);
+                gain.gain.linearRampToValueAtTime(0, startTime + i + 1.0);
+                
+                osc.start(startTime + i);
+                osc.stop(startTime + i + 1.0);
+            })(i);
         }
     });
 }
@@ -458,7 +468,7 @@ async function updateState() {
         }
 
         // alarm
-        if (data.status === 'EVACUATE' && lastStatus !== 'EVACUATE') {
+        if (data.status === 'EVACUATE') {
             playAlarm();
             var siren = document.getElementById('siren-overlay');
             siren.style.display = 'block';
