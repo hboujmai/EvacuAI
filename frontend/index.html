@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <title>EvacuAI — Real-Time Fire Evacuation System</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+    <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Barlow+Condensed:wght@400;600;700;900&display=swap" rel="stylesheet"/>
+    <style>
+        :root {
+            --red: #ff2d2d; --orange: #ff6b00; --yellow: #ffd600;
+            --green: #00ff88; --blue: #00aaff; --dark: #0a0c10;
+            --panel: rgba(10,12,16,0.93); --border: rgba(255,45,45,0.3);
+            --text: #e8eaf0; --mono: 'Share Tech Mono', monospace;
+            --sans: 'Barlow Condensed', sans-serif;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { background: var(--dark); color: var(--text); font-family: var(--sans); overflow: hidden; }
+        #map { height: 100vh; width: 100%; }
+
+        #panel {
+            position: absolute; top: 16px; left: 16px;
+            background: var(--panel); border: 1px solid var(--border);
+            border-radius: 4px; width: 310px; z-index: 1000;
+            backdrop-filter: blur(12px); box-shadow: 0 0 40px rgba(255,45,45,0.15);
+            overflow: hidden;
+        }
+        #panel-header {
+            background: linear-gradient(135deg, #1a0000, #0a0c10);
+            padding: 14px 16px; border-bottom: 1px solid var(--border);
+            display: flex; align-items: center; gap: 10px;
+        }
+        .logo-dot {
+            width: 10px; height: 10px; background: var(--red); border-radius: 50%;
+            animation: pulse-dot 1s infinite; box-shadow: 0 0 8px var(--red);
+        }
+        @keyframes pulse-dot {
+            0%,100% { opacity:1; transform:scale(1); }
+            50% { opacity:0.4; transform:scale(0.7); }
+        }
+        #panel-header h1 { font-size: 22px; font-weight: 900; letter-spacing: 2px; color: white; }
+        #panel-header span { font-family: var(--mono); font-size: 10px; color: var(--red); margin-left: auto; animation: pulse-dot 1s infinite; }
+
+        #status-bar {
+            padding: 10px 16px; background: rgba(255,45,45,0.08);
+            border-bottom: 1px solid var(--border); font-family: var(--mono);
+            font-size: 12px; display: flex; gap: 12px; flex-wrap: wrap;
+        }
+        .stat { color: #888; }
+        .stat b { color: var(--text); }
+        .stat.evacuate b { color: var(--red); }
+        .stat.normal b { color: var(--green); }
+
+        /* JAC AGENT SECTION */
+        #agent-section {
+            padding: 10px 16px; border-bottom: 1px solid rgba(255,255,255,0.05);
+            background: rgba(0,170,255,0.05);
+        }
+        #agent-box {
+            display: flex; align-items: center; gap: 10px;
+            background: rgba(0,170,255,0.08); border: 1px solid rgba(0,170,255,0.2);
+            border-radius: 3px; padding: 8px 10px;
+        }
+        #agent-icon { font-size: 20px; animation: pulse-dot 2s infinite; }
+        #agent-status { font-family: var(--mono); font-size: 10px; color: var(--blue); }
+        #agent-status b { display: block; font-size: 12px; color: white; margin-bottom: 2px; }
+        #agent-threat {
+            margin-left: auto; font-family: var(--mono); font-size: 10px;
+            padding: 3px 8px; border-radius: 2px; background: rgba(255,45,45,0.2);
+            color: var(--red); border: 1px solid rgba(255,45,45,0.3);
+        }
+
+        #risk-section { padding: 12px 16px; border-bottom: 1px solid rgba(255,255,255,0.05); }
+        .section-label { font-family: var(--mono); font-size: 10px; color: #555; letter-spacing: 2px; margin-bottom: 8px; }
+        #risk-bar-track { height: 6px; background: rgba(255,255,255,0.08); border-radius: 3px; overflow: hidden; margin-bottom: 4px; }
+        #risk-bar-fill { height: 100%; border-radius: 3px; transition: width 1s ease, background 1s ease; }
+        #risk-label { font-family: var(--mono); font-size: 11px; text-align: right; transition: color 1s; }
+
+        #countdown-section { padding: 10px 16px; border-bottom: 1px solid rgba(255,255,255,0.05); text-align: center; }
+        #countdown-value { font-family: var(--mono); font-size: 34px; color: var(--red); text-shadow: 0 0 20px rgba(255,45,45,0.5); line-height: 1; }
+        #countdown-label { font-family: var(--mono); font-size: 10px; color: #555; letter-spacing: 2px; margin-top: 3px; }
+
+        #chart-section { padding: 12px 16px; border-bottom: 1px solid rgba(255,255,255,0.05); }
+        #fire-chart { width: 100%; height: 55px; }
+
+        #alerts-section { padding: 10px 16px; max-height: 130px; overflow-y: auto; }
+        .alert-msg {
+            background: rgba(255,45,45,0.08); border-left: 2px solid var(--red);
+            padding: 5px 10px; margin: 3px 0; border-radius: 2px;
+            font-family: var(--mono); font-size: 11px; color: #ccc;
+            animation: slide-in 0.3s ease;
+        }
+        .alert-msg.jac { border-left-color: var(--blue); background: rgba(0,170,255,0.08); color: var(--blue); }
+        @keyframes slide-in {
+            from { opacity:0; transform:translateX(-10px); }
+            to   { opacity:1; transform:translateX(0); }
+        }
+
+        #controls { padding: 10px 16px; display: flex; gap: 8px; border-top: 1px solid var(--border); }
+        .btn {
+            flex: 1; padding: 8px; border: 1px solid rgba(255,255,255,0.1);
+            background: rgba(255,255,255,0.04); color: #aaa; font-family: var(--mono);
+            font-size: 10px; letter-spacing: 1px; cursor: pointer; border-radius: 2px; transition: all 0.2s;
+        }
+        .btn:hover { background: rgba(255,45,45,0.15); border-color: var(--red); color: white; }
+        .btn.active { background: rgba(255,45,45,0.2); border-color: var(--red); color: var(--red); }
+
+        #fire-count {
+            position: absolute; top: 16px; right: 16px;
+            background: var(--panel); border: 1px solid var(--border); border-radius: 4px;
+            padding: 10px 16px; z-index: 1000; font-family: var(--mono);
+            font-size: 11px; color: #888; backdrop-filter: blur(12px); text-align: center;
+        }
+        #fire-count b { color: var(--red); font-size: 28px; display: block; line-height: 1; }
+
+        /* distance label */
+        #dist-label {
+            position: absolute; bottom: 60px; right: 16px;
+            background: var(--panel); border: 1px solid rgba(0,170,255,0.3);
+            border-radius: 4px; padding: 8px 14px; z-index: 1000;
+            font-family: var(--mono); font-size: 11px; color: var(--blue);
+            backdrop-filter: blur(12px);
+        }
+
+        #siren-overlay {
+            display: none; position: fixed; inset: 0; z-index: 2000;
+            pointer-events: none; animation: siren-flash 0.4s infinite;
+        }
+        @keyframes siren-flash {
+            0%,100% { background: rgba(255,0,0,0.04); }
+            50% { background: rgba(255,0,0,0.14); }
+        }
+
+        #demo-badge {
+            display: none; position: absolute; bottom: 20px; left: 50%;
+            transform: translateX(-50%); z-index: 1000;
+            background: rgba(255,214,0,0.12); border: 1px solid var(--yellow);
+            color: var(--yellow); font-family: var(--mono); font-size: 11px;
+            padding: 6px 20px; border-radius: 2px; letter-spacing: 2px;
+        }
+
+        /* fire emoji pulse */
+        @keyframes fire-pulse {
+            0%,100% { transform: scale(1); filter: drop-shadow(0 0 8px red); }
+            50% { transform: scale(1.3); filter: drop-shadow(0 0 20px red); }
+        }
+        .fire-icon { animation: fire-pulse 1.5s ease infinite; display: inline-block; }
+
+        .leaflet-tile { filter: brightness(0.65) saturate(0.7) hue-rotate(180deg) invert(1) hue-rotate(180deg); }
+        .leaflet-container { background: #0a0c10; }
+    </style>
+</head>
+<body>
+
+<div id="map"></div>
+
+<div id="panel">
+    <div id="panel-header">
+        <div class="logo-dot"></div>
+        <h1>EvacuAI</h1>
+        <span>● LIVE</span>
+    </div>
+    <div id="status-bar">
+        <div class="stat">CYCLE <b id="s-cycle">—</b></div>
+        <div class="stat">FIRE LVL <b id="s-fire">—</b></div>
+        <div class="stat" id="s-status-wrap">STATUS <b id="s-status">—</b></div>
+    </div>
+
+    <!-- JAC AGENT BOX -->
+    <div id="agent-section">
+        <div class="section-label">JAC AGENT DECISION</div>
+        <div id="agent-box">
+            <div id="agent-icon">🤖</div>
+            <div id="agent-status">
+                <b id="agent-status-text">INITIALIZING</b>
+                <span id="agent-message">Waiting for data...</span>
+            </div>
+            <div id="agent-threat">—</div>
+        </div>
+    </div>
+
+    <div id="risk-section">
+        <div class="section-label">THREAT LEVEL</div>
+        <div id="risk-bar-track"><div id="risk-bar-fill" style="width:0%"></div></div>
+        <div id="risk-label">NORMAL</div>
+    </div>
+    <div id="countdown-section">
+        <div id="countdown-value">--:--</div>
+        <div id="countdown-label">TIME TO EVACUATE</div>
+    </div>
+    <div id="chart-section">
+        <div class="section-label">FIRE SPREAD HISTORY</div>
+        <canvas id="fire-chart"></canvas>
+    </div>
+    <div id="alerts-section">
+        <div class="section-label">ALERTS</div>
+        <div id="alerts"></div>
+    </div>
+    <div id="controls">
+        <button class="btn" id="btn-sound" onclick="toggleSound()">🔇 SOUND</button>
+        <button class="btn" id="btn-demo"  onclick="toggleDemo()">⚡ DEMO</button>
+        <button class="btn" onclick="toggleDark()">🌙 THEME</button>
+    </div>
+</div>
+
+<div id="fire-count">ACTIVE FIRES<b id="fc-num">0</b></div>
+<div id="dist-label">🏥 — km to shelter</div>
+<div id="siren-overlay"></div>
+<div id="demo-badge">⚡ DEMO MODE — SIMULATED DATA</div>
+
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+<script>
+
+var map = L.map('map', { zoomControl: false }).setView([0, 20], 3);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: 'EvacuAI' }).addTo(map);
+L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+var dangerCircle = null, dangerCircle2 = null;
+var routeLine = null, route2 = null, route3 = null;
+var fireMarker = null, shelterMarker = null;
+var allFireMarkers = [];
+var soundOn = false, demoMode = false, demoSpread = 10, darkMap = true;
+var spreadHistory = [], countdown = 300, countdownInterval = null;
+var lastStatus = '', demoInterval = null, audioCtx = null;
+
+// ── SOUND (fixed with resume) ──────────────────────────────
+function playAlarm() {
+    if (!soundOn || !audioCtx) return;
+    audioCtx.resume().then(function() {
+        for (var i = 0; i < 3; i++) {
+            (function(delay) {
+                setTimeout(function() {
+                    var osc = audioCtx.createOscillator();
+                    var gain = audioCtx.createGain();
+                    osc.connect(gain); gain.connect(audioCtx.destination);
+                    osc.frequency.setValueAtTime(880, audioCtx.currentTime);
+                    osc.frequency.linearRampToValueAtTime(440, audioCtx.currentTime + 0.4);
+                    gain.gain.setValueAtTime(0.25, audioCtx.currentTime);
+                    gain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.4);
+                    osc.start(); osc.stop(audioCtx.currentTime + 0.4);
+                }, delay);
+            })(i * 500);
+        }
+    });
+}
+
+function toggleSound() {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    audioCtx.resume().then(function() {
+        soundOn = !soundOn;
+        document.getElementById('btn-sound').textContent = soundOn ? '🔊 SOUND' : '🔇 SOUND';
+        document.getElementById('btn-sound').classList.toggle('active', soundOn);
+        if (soundOn) {
+            // test beep confirms it works
+            var osc = audioCtx.createOscillator();
+            var gain = audioCtx.createGain();
+            osc.connect(gain); gain.connect(audioCtx.destination);
+            osc.frequency.setValueAtTime(660, audioCtx.currentTime);
+            gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+            gain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.2);
+            osc.start(); osc.stop(audioCtx.currentTime + 0.2);
+        }
+    });
+}
+
+function toggleDemo() {
+    demoMode = !demoMode;
+    document.getElementById('btn-demo').classList.toggle('active', demoMode);
+    document.getElementById('demo-badge').style.display = demoMode ? 'block' : 'none';
+    if (demoMode) {
+        demoSpread = 10;
+        // dramatic zoom out then in
+        map.flyTo([-19.30, 16.31], 2, { duration: 1.5 });
+        setTimeout(function() { map.flyTo([-19.30, 16.31], 5, { duration: 2 }); }, 2000);
+        demoInterval = setInterval(function() { demoSpread += 5; }, 3000);
+    } else {
+        clearInterval(demoInterval);
+    }
+}
+
+function toggleDark() {
+    darkMap = !darkMap;
+    document.querySelectorAll('.leaflet-tile').forEach(function(t) {
+        t.style.filter = darkMap
+            ? 'brightness(0.65) saturate(0.7) hue-rotate(180deg) invert(1) hue-rotate(180deg)'
+            : 'none';
+    });
+}
+
+function updateRisk(fireLevel) {
+    var pct = Math.min(fireLevel * 3, 100);
+    var fill = document.getElementById('risk-bar-fill');
+    var label = document.getElementById('risk-label');
+    fill.style.width = pct + '%';
+    var col = pct < 30 ? '#00ff88' : pct < 60 ? '#ffd600' : pct < 85 ? '#ff6b00' : '#ff2d2d';
+    var txt = pct < 30 ? 'LOW' : pct < 60 ? 'MODERATE' : pct < 85 ? 'HIGH' : 'CRITICAL';
+    fill.style.background = col; label.style.color = col; label.textContent = txt;
+}
+
+function startCountdown(seconds) {
+    if (countdownInterval) clearInterval(countdownInterval);
+    countdown = seconds;
+    countdownInterval = setInterval(function() {
+        countdown = Math.max(0, countdown - 1);
+        var m = String(Math.floor(countdown / 60)).padStart(2, '0');
+        var s = String(countdown % 60).padStart(2, '0');
+        document.getElementById('countdown-value').textContent = m + ':' + s;
+        if (countdown === 0) clearInterval(countdownInterval);
+    }, 1000);
+}
+
+function drawChart() {
+    var canvas = document.getElementById('fire-chart');
+    var ctx = canvas.getContext('2d');
+    var W = canvas.width = canvas.offsetWidth, H = canvas.height = 55;
+    ctx.clearRect(0, 0, W, H);
+    if (spreadHistory.length < 2) return;
+    var max = Math.max.apply(null, spreadHistory.concat([1]));
+    var step = W / (spreadHistory.length - 1);
+    var grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, 'rgba(255,45,45,0.5)');
+    grad.addColorStop(1, 'rgba(255,45,45,0)');
+    ctx.beginPath(); ctx.moveTo(0, H);
+    spreadHistory.forEach(function(v, i) { ctx.lineTo(i * step, H - (v / max) * (H - 4)); });
+    ctx.lineTo(W, H); ctx.closePath(); ctx.fillStyle = grad; ctx.fill();
+    ctx.beginPath();
+    spreadHistory.forEach(function(v, i) {
+        var x = i * step, y = H - (v / max) * (H - 4);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.strokeStyle = '#ff2d2d'; ctx.lineWidth = 1.5; ctx.stroke();
+}
+
+function getCircleColor(spread) {
+    if (spread < 20)  return { stroke: '#ffd600', fill: '#ffd600' };
+    if (spread < 40)  return { stroke: '#ff6b00', fill: '#ff6b00' };
+    return { stroke: '#ff2d2d', fill: '#ff2d2d' };
+}
+
+function calcDistance(lat1, lon1, lat2, lon2) {
+    var R = 6371;
+    var dLat = (lat2 - lat1) * Math.PI / 180;
+    var dLon = (lon2 - lon1) * Math.PI / 180;
+    var a = Math.sin(dLat/2) * Math.sin(dLat/2) +
+        Math.cos(lat1 * Math.PI/180) * Math.cos(lat2 * Math.PI/180) *
+        Math.sin(dLon/2) * Math.sin(dLon/2);
+    return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a)));
+}
+
+function clearLayers() {
+    [dangerCircle, dangerCircle2, routeLine, route2, route3, fireMarker, shelterMarker]
+        .forEach(function(l) { if (l) map.removeLayer(l); });
+    allFireMarkers.forEach(function(m) { map.removeLayer(m); });
+    allFireMarkers = [];
+}
+
+async function updateState() {
+    try {
+        var data;
+        if (demoMode) {
+            data = {
+                fire_level: demoSpread, spread: demoSpread,
+                danger_zone: [-19.30, 16.31], safe_zone: [-18.80, 16.81],
+                status: 'EVACUATE', cycle: Math.floor(Date.now() / 3000) % 999,
+                agent_decision: { status: 'EVACUATE', threat: 'CRITICAL', message: 'Mass evacuation required' },
+                alerts: ['DEMO — Simulated fire event', 'Location: -19.30, 16.31', 'Spread: ' + demoSpread, 'JAC AGENT: Mass evacuation required'],
+                active_fires: [
+                    { lat: -19.30, lon: 16.31, brightness: demoSpread * 10 },
+                    { lat: -19.50, lon: 16.60, brightness: demoSpread * 8  },
+                    { lat: -18.90, lon: 16.10, brightness: demoSpread * 6  }
+                ]
+            };
+        } else {
+            var res = await fetch("http://127.0.0.1:5000/state");
+            data = await res.json();
+        }
+
+        clearLayers();
+
+        var fireLoc = data.danger_zone;
+        var safeLoc = data.safe_zone;
+        var spread  = data.spread || data.fire_level;
+        var radius  = spread * 8000;
+        var col     = getCircleColor(spread);
+
+        // all fire dots
+        if (data.active_fires && data.active_fires.length > 0) {
+            data.active_fires.forEach(function(f) {
+                var m = L.circleMarker([f.lat, f.lon], {
+                    radius: 5, color: '#ff6b00', fillColor: '#ff2d2d', fillOpacity: 0.8, weight: 1
+                }).addTo(map).bindPopup('🔥 ' + f.brightness + 'K');
+                allFireMarkers.push(m);
+            });
+            document.getElementById('fc-num').textContent = data.active_fires.length;
+        }
+
+        // outer dashed ring
+        dangerCircle2 = L.circle(fireLoc, {
+            color: col.stroke, fillColor: 'transparent', fillOpacity: 0,
+            radius: radius * 1.5, weight: 1, dashArray: '4 10', opacity: 0.4
+        }).addTo(map);
+
+        // main danger circle — color based on intensity
+        dangerCircle = L.circle(fireLoc, {
+            color: col.stroke, fillColor: col.fill, fillOpacity: 0.2,
+            radius: radius, weight: 2
+        }).addTo(map);
+
+        // fire marker with pulse animation
+        fireMarker = L.marker(fireLoc, {
+            icon: L.divIcon({
+                className: '',
+                html: '<div class="fire-icon" style="font-size:32px;">🔥</div>',
+                iconAnchor: [16, 16]
+            })
+        }).addTo(map).bindPopup('🔥 Active Fire — Level ' + data.fire_level);
+
+        // shelter marker
+        shelterMarker = L.marker(safeLoc, {
+            icon: L.divIcon({
+                className: '',
+                html: '<div style="font-size:26px;">🏥</div>',
+                iconAnchor: [13, 13]
+            })
+        }).addTo(map).bindPopup('✅ Safe Zone — Evacuation Point');
+
+        // 3 evacuation routes
+        routeLine = L.polyline([fireLoc, safeLoc], {
+            color: '#00aaff', weight: 2, dashArray: '6 8', opacity: 0.9
+        }).addTo(map);
+        route2 = L.polyline([fireLoc, [safeLoc[0] + 0.3, safeLoc[1] - 0.3]], {
+            color: '#00ff88', weight: 1.5, dashArray: '4 10', opacity: 0.5
+        }).addTo(map);
+        route3 = L.polyline([fireLoc, [safeLoc[0] - 0.2, safeLoc[1] + 0.4]], {
+            color: '#ffd600', weight: 1.5, dashArray: '4 10', opacity: 0.5
+        }).addTo(map);
+
+        // distance label
+        var dist = calcDistance(fireLoc[0], fireLoc[1], safeLoc[0], safeLoc[1]);
+        document.getElementById('dist-label').textContent = '🏥 ' + dist + ' km to shelter';
+
+        map.setView(fireLoc, 5);
+
+        // status bar
+        document.getElementById('s-cycle').textContent  = data.cycle;
+        document.getElementById('s-fire').textContent   = data.fire_level;
+        document.getElementById('s-status').textContent = data.status;
+        document.getElementById('s-status-wrap').className =
+            'stat ' + (data.status === 'EVACUATE' ? 'evacuate' : 'normal');
+
+        // JAC agent panel
+        if (data.agent_decision) {
+            var ag = data.agent_decision;
+            document.getElementById('agent-status-text').textContent = ag.status || 'ACTIVE';
+            document.getElementById('agent-message').textContent = ag.message || '...';
+            document.getElementById('agent-threat').textContent = ag.threat || '—';
+            var threatCol = ag.threat === 'CRITICAL' ? '#ff2d2d' : ag.threat === 'HIGH' ? '#ff6b00' : '#00ff88';
+            document.getElementById('agent-threat').style.color = threatCol;
+            document.getElementById('agent-threat').style.borderColor = threatCol;
+        }
+
+        // alarm
+        if (data.status === 'EVACUATE' && lastStatus !== 'EVACUATE') {
+            playAlarm();
+            var siren = document.getElementById('siren-overlay');
+            siren.style.display = 'block';
+            setTimeout(function() { siren.style.display = 'none'; }, 2500);
+            startCountdown(300);
+            if (Notification && Notification.permission === 'granted') {
+                new Notification('⚠️ EvacuAI ALERT', { body: 'Fire detected! Evacuate immediately.' });
+            }
+        }
+        lastStatus = data.status;
+
+        updateRisk(data.fire_level);
+        spreadHistory.push(spread);
+        if (spreadHistory.length > 30) spreadHistory.shift();
+        drawChart();
+
+        // alerts — highlight JAC lines in blue
+        document.getElementById('alerts').innerHTML =
+            data.alerts.map(function(a) {
+                var isJac = a.indexOf('JAC') !== -1 || a.indexOf('Agent') !== -1;
+                return '<div class="alert-msg' + (isJac ? ' jac' : '') + '">🚨 ' + a + '</div>';
+            }).join('');
+
+    } catch(e) {
+        document.getElementById('s-status').textContent = 'OFFLINE';
+    }
+}
+
+if ('Notification' in window) Notification.requestPermission();
+updateState();
+setInterval(updateState, 3000);
+
+</script>
+</body>
+</html>
